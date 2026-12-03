@@ -136,7 +136,7 @@ src/mbabench-2-0/
 
 ### Running with Datasets Registry
 
-After the dataset is published (pending; see Notes & Caveats):
+After the dataset is published ([harbor-datasets#338](https://github.com/harbor-framework/harbor-datasets/pull/338)):
 
 ```bash
 # Oracle
@@ -281,7 +281,11 @@ harbor run -p datasets/mbabench-2-0-parity -a claude-code -m deepseek-v4.1-flash
 
 Links: original benchmark <https://github.com/namkoong-lab/MBABench-2.0> · original-side fork
 <https://github.com/ayush1298/MBABench-2.0/tree/harbor-parity> · adapter PR
-<https://github.com/harbor-index/adapters/pull/8> · dataset PR and parity upload: to be added.
+<https://github.com/harbor-index/adapters/pull/8> · dataset PR
+<https://github.com/harbor-framework/harbor-datasets/pull/338> · parity upload
+<https://huggingface.co/datasets/harborframework/parity-experiments/discussions/342> (the shared repository is
+over the Hub's file limit, so the files are mirrored at a pinned commit:
+<https://huggingface.co/datasets/AyushM6/mbabench-2-0-parity-experiments/tree/36b7914d59d2b2556c38dd9a0763723694668a01/adapters/mbabench-2-0>).
 
 ## Notes & Caveats
 
