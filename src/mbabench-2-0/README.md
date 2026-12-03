@@ -14,7 +14,8 @@ v1.1) into 101 Harbor tasks, one per upstream `task_id`; no task is excluded.
   answer on the workbook's `Questions` sheet as a live formula.
 - **Grading:** the official MBABench judge, unmodified: 22 deterministic checks plus a Questions-sheet
   answer check, then a single-pass LLM judge (`openai/gpt-5.6-sol`) over the rest of the 129-criterion
-  rubric. Reward = the judge's total score / 100.
+  rubric. Reward = the judge's total score / 100. `MBABENCH_GRADING=accuracy` grades with the answer
+  check alone (the paper's Accuracy, no model call), which is the parity metric.
 - **What maps from upstream:** upstream runs agents through four surfaces (vendor chat products in a
   browser, Excel add-ins, raw model APIs with an Excel tool server, coding agents in Docker). This
   adapter reproduces the **coding-agent surface** (`coding-agents/`, prompt template v13), the one
@@ -77,9 +78,15 @@ importance tier (paper, Table 1). The top agent in the paper passes 16% of tasks
 - **Oracle.** `solve.sh` copies the golden workbook. A delivery byte-identical to the golden scores
   1.0 without a judge call (`MBABENCH_ORACLE_SHORTCIRCUIT=1`, the default). Set it to `0` to grade the
   golden with the real judge.
-- **Parity subset.** `--split parity` generates 30 tasks stratified by difficulty in proportion to the
-  full set (Easy 3, Medium 12, Medium-Hard 9, Hard 6; `random.Random(2026)` per stratum, listed in
-  `adapter.py`).
+- **Accuracy mode.** With `MBABENCH_GRADING=accuracy` the verifier runs
+  `grade.py --all --nocall --det-checks off`: upstream's harness answer check alone, with no model call
+  and no API key. Reward = its `fraction_correct`, the share of Questions-sheet answers that match the
+  golden workbook (the paper's Accuracy); 0 when the answer check cannot read the delivery's answers.
+  `grading/answer_check.json` keeps the per-question verdicts.
+- **Parity subset.** `--split parity` generates 10 tasks (18, 31, 38, 47, 48, 63, 67, 75, 78, 98),
+  stratified by difficulty in proportion to the full set (Easy 1, Medium 4, Medium-Hard 3, Hard 2;
+  one `random.Random(2026)` sampling each stratum in turn). Tasks 83, 85, 89, 99 and 101, whose
+  multi-million-cell workbooks take hours to grade, are left out of the draw.
 
 ## Generated Task Structure
 
@@ -153,9 +160,10 @@ harbor run -c src/mbabench-2-0/run_mbabench-2-0.yaml
 harbor run -p datasets/mbabench-2-0 -a oracle
 ```
 
-`run_mbabench-2-0.yaml` holds commented `claude-code` and `codex` blocks. The `claude-code` block
-carries the environment of upstream's `claudecode_anthropic/claude-haiku-4-5` cohort (harness
-defaults, identity pins, telemetry switches).
+`run_mbabench-2-0.yaml` holds commented `claude-code` and `codex` blocks. The `claude-code` block is
+the parity agent: Claude Code 2.1.251 on `deepseek-v4.1-flash` through the `app.ppapi.ai` gateway,
+with the environment of the original side's cohort (upstream harness defaults, identity pins,
+telemetry switches).
 
 ### Running Individual Trial
 
@@ -173,6 +181,7 @@ Judge settings are read from the host when the verifier starts (`[verifier.env]`
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible endpoint for the judge |
 | `MBABENCH_JUDGE_MODEL` | `openai/gpt-5.6-sol` | Grader label from upstream `judge/judge_identities.yaml` |
 | `MBABENCH_ORACLE_SHORTCIRCUIT` | `1` | `0` grades a golden delivery with the judge |
+| `MBABENCH_GRADING` | `judge` | `accuracy` grades with the answer check alone (no model call, no key) |
 
 ## Usage: Create Task Directories
 
@@ -181,7 +190,7 @@ cd src/mbabench-2-0
 uv sync
 
 uv run mbabench-2-0 --output-dir ../../datasets/mbabench-2-0                  # all 101 tasks
-uv run mbabench-2-0 --output-dir ../../datasets/mbabench-2-0 --split parity   # 30-task parity subset
+uv run mbabench-2-0 --output-dir ../../datasets/mbabench-2-0 --split parity   # 10-task parity subset
 uv run mbabench-2-0 --output-dir /tmp/mbabench --task-ids 1 85 --overwrite    # selected tasks
 uv run mbabench-2-0 --dataset-dir /path/to/MBABench-2.0/data --output-dir ... # local dataset copy
 ```
@@ -197,59 +206,92 @@ uv run mbabench-2-0 --dataset-dir /path/to/MBABench-2.0/data --output-dir ... # 
 
 ## Comparison with Original Benchmark (Parity)
 
-**Not yet run.** The plan below awaits team approval (agents, models, subset, number of runs). The
-table will be filled with mean ± sample SEM over the per-run scores once both sides have run.
-
 | Agent | Model | Metric | Number of Runs | Dataset Size | Original Performance | Harbor Performance |
 |-------|-------|--------|----------------|--------------|----------------------|--------------------|
-| claude-code@2.1.251 | claude-haiku-4-5-20251001 | Score (0-100) | 3 (planned) | 30 of 101 (29.7%) | TBD | TBD |
+| claude-code@2.1.251 | deepseek-v4-1-flash-261017 | Accuracy | 3 | 10 of 101 (9.9%) | 0.6788 ± 0.0238 | 0.7255 ± 0.0344 |
 
-Proposed setup (identical on both sides):
+Scores are mean ± sample SEM over runs. Per run: original 0.6452, 0.6664, 0.7248; Harbor 0.6752,
+0.7102, 0.7912. The run ranges overlap (0.6452-0.7248 and 0.6752-0.7912). The per-task MSE between
+the two sides' three-run means is 0.0132.
 
-- Agent: Claude Code pinned to one version on both sides (the original side's sandbox image is built
-  with `--build-arg CLAUDE_CODE_VERSION=<same>`). Optionally Codex pinned the same way.
-- Model: `claude-haiku-4-5-20251001` (upstream cohort `claudecode_anthropic/claude-haiku-4-5`).
-- Prompt v13, workspace, 4-hour wall clock, 4 CPUs / 8 GB, egress limited to the model API.
-- Judge: upstream commit `d3fc95f`, judge v15, `openai/gpt-5.6-sol` at effort `none`,
-  `--accuracy-check harness`, deterministic checks on, LibreOffice 25.8.7, the same endpoint on both
-  sides.
-- Metric: per-run mean Score over the subset, where an attempt rejected by delivery validation scores
-  0. Matching criterion: the run-score ranges overlap.
+| Task | 18 | 31 | 38 | 47 | 48 | 63 | 67 | 75 | 78 | 98 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Original (3-run mean) | 0.929 | 0.911 | 0.476 | 0.778 | 0.350 | 1.000 | 0.010 | 1.000 | 0.823 | 0.511 |
+| Harbor (3-run mean) | 1.000 | 0.911 | 0.457 | 0.833 | 0.473 | 1.000 | 0.333 | 1.000 | 0.780 | 0.467 |
 
-Original side:
+The per-task differences run both ways. The largest is task 67, where one Harbor run answered all
+35 questions correctly and the other five attempts across both sides scored 0-0.03.
+
+**Setup (identical on both sides):**
+
+- Agent: Claude Code 2.1.251, the Claude Code pin of upstream's sandbox image `v2`.
+- Model: `deepseek-v4.1-flash` through the `app.ppapi.ai` gateway, which served it as
+  `deepseek-v4-1-flash-261017` on both sides. Effort is unset. The env is upstream's
+  `CLAUDE_HARNESS_ENV`, its telemetry switches and the long-turn pins
+  (`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`, `API_TIMEOUT_MS=3600000`). Every Claude Code model alias and
+  the subagent model resolve to the run's model, and background tasks are on (what Harbor's
+  `claude-code` agent sets for a custom base URL).
+- Prompt v13 (`prompt_version` 113), the same workspace, a 4-hour wall clock, 4 CPUs / 8 GB, egress
+  limited to the gateway.
+- Subset: `--split parity`, 10 tasks stratified by difficulty (see Adapter Features).
+- Metric: **Accuracy**, the paper's numerical-accuracy metric. It is the share of Questions-sheet
+  answers that match the golden workbook (`fraction_correct` of upstream's harness answer check), with
+  0 for an attempt without a gradable workbook, averaged over the 10 tasks. Both sides are graded by
+  the unmodified judge at `d3fc95f` with `grade.py --all --nocall --det-checks off` in the same
+  container (LibreOffice 25.8.7). The Harbor verifier does this with `MBABENCH_GRADING=accuracy`.
+  The LLM-judged Score (the default reward) was not used for parity: the cheaper graders available
+  (`gemini-2.5-flash-lite`, `gpt-4.1-mini`) do not finish the 129-criterion rubric, and the pinned
+  `openai/gpt-5.6-sol` costs about $3.6 per grading.
+
+**Infrastructure failures** were re-run on both sides, never scored:
+
+- Harbor run 1, tasks 47, 48 and 78: the Claude Code download failed during agent setup.
+- Original run 1, task 78: the operator killed the container while the agent was working, and two
+  re-runs were then cut off by host sleep and gateway 503s.
+- Original run 3, tasks 78 and 98: the agent was cut off when the host slept.
+- A first run 2 on both sides was aborted when the host slept and lost network. It was discarded and
+  re-run in full.
+
+The deprecated original-side rows keep their reasons in `task_attempts.jsonl`. The total parity cost
+was about $7.50 of gateway spend; grading is free.
+
+**Reproduce the original side** with the fork's `harbor-parity` branch (`parity/README.md` there):
 
 ```bash
-git clone https://github.com/namkoong-lab/MBABench-2.0 && cd MBABench-2.0
-git checkout d3fc95f7964260759632d2a1a9d729092f26c9bb
-./setup.sh && uv run python scripts/download_dataset.py --repo namkoong-lab/MBABench-2.0
-cd coding-agents
-docker build --build-arg CLAUDE_CODE_VERSION=2.1.251 -t mbabench-coding-agent:v2 docker/
-uv run python -m coding_agent.run_sweep --config run_configs/claude_haiku_4_5.yaml \
-    --task-ids 1,3,6,10,11,18,28,30,31,33,38,39,41,46,50,52,58,59,62,69,72,73,75,79,82,84,87,88,94,98
-cd .. && uv run python judge/main_scripts/grade.py --agent-model-name claudecode_anthropic/claude-haiku-4-5
+git clone -b harbor-parity https://github.com/ayush1298/MBABench-2.0 && cd MBABench-2.0
+./setup.sh   # then download the dataset at the adapter's pinned revision into data/
+docker build --build-arg CLAUDE_CODE_VERSION=2.1.251 --build-arg CODEX_VERSION=0.155.1 \
+    -t mbabench-coding-agent:parity coding-agents/docker/
+GATEWAY_API_KEY=... parity/run_original.sh 1 3                 # run 1, three attempts at a time
+JUDGE_IMAGE=<judge image> parity/grade_original.sh 1            # writes outputs/parity/run1/accuracy.json
 ```
 
-Harbor side:
+`<judge image>` is this adapter's verifier image, built from a generated task's `tests/` directory
+(`docker build -t mbabench-judge:d3fc95f datasets/mbabench-2-0-parity/mbabench-2-0-task-31/tests`).
+
+**Reproduce the Harbor side** with the `claude-code` block of `run_mbabench-2-0.yaml`:
 
 ```bash
 cd src/mbabench-2-0 && uv run mbabench-2-0 --split parity --output-dir ../../datasets/mbabench-2-0-parity
-cd ../.. && harbor run -p datasets/mbabench-2-0-parity -a claude-code \
-    -m anthropic/claude-haiku-4-5-20251001 --ak version=2.1.251
-# or: uncomment the claude-code block in src/mbabench-2-0/run_mbabench-2-0.yaml
+cd ../.. && export ANTHROPIC_BASE_URL=https://app.ppapi.ai ANTHROPIC_API_KEY=... \
+    MBABENCH_GRADING=accuracy CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000
+harbor run -p datasets/mbabench-2-0-parity -a claude-code -m deepseek-v4.1-flash \
+    --ak version=2.1.251 -n 3   # plus the env and extra_allowed_hosts of the yaml block
 ```
 
-Links: original benchmark <https://github.com/namkoong-lab/MBABench-2.0> · adapter PR, dataset PR
-and parity upload: to be added.
+Links: original benchmark <https://github.com/namkoong-lab/MBABench-2.0> · original-side fork
+<https://github.com/ayush1298/MBABench-2.0/tree/harbor-parity> · adapter PR
+<https://github.com/harbor-index/adapters/pull/8> · dataset PR and parity upload: to be added.
 
 ## Notes & Caveats
 
 - **Redistribution terms are unconfirmed.** The code is Apache-2.0, but the Hugging Face dataset card
   says `license: other` and names no terms. Each generated task embeds the starting and golden
   workbooks, so confirm with the authors that they may be republished before registering the dataset.
-- **Metric.** The reward is the official harness's Score (`total_score / 100`). The paper's
-  headline Pass Rate needs each criterion's importance tier, which the released judge does not ship
-  (`rubric_9.json` has none), so it is not computed here. Confirm with the authors whether Pass Rate
-  must be reported.
+- **Metric.** The reward is the official harness's Score (`total_score / 100`); parity uses Accuracy
+  (`MBABENCH_GRADING=accuracy`, see Parity), which needs no LLM judge. The paper's headline Pass Rate
+  needs each criterion's importance tier, which the released judge does not ship (`rubric_9.json` has
+  none), so it is not computed here. Confirm with the authors whether Pass Rate must be reported.
 - **Oracle short-circuit.** Goldens predate some house-standard checks (the deterministic checks fail
   several on task 1's golden, e.g. fonts, zoom, A1 cursor), so the real judge does not give a golden
   100. The 100% oracle therefore relies on the hash short-circuit, as FinanceAgent's oracle does.
@@ -267,6 +309,11 @@ and parity upload: to be added.
   - Upstream runs the agent CLI as the unprivileged `agent` user (uid 1001); Harbor runs it as the
     container's default user.
   - Upstream records each API call through a trajectory relay; Harbor records trajectories itself.
+    When a provider cuts a reply stream midway, Claude Code behind upstream's relay stops with
+    `InvalidHTTPResponse`, which upstream records as an agent failure. Treat such attempts as
+    infrastructure failures and re-run them, as the parity runs did.
+  - Harbor installs Claude Code with its native installer (`bootstrap.sh <version>`); upstream's image
+    installs the same version from npm.
   - openpyxl and pandas are unpinned in the agent image, as upstream; build both sides' images at the
     same time for parity.
   - Upstream's `needs_review` holds (no `solution.xlsx` but another new workbook; optional fast-success

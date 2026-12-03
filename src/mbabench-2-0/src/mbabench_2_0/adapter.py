@@ -58,15 +58,12 @@ PROMPT_VERSION = 113
 # Name the house standards are staged under in the workspace root (v13).
 HOUSE_STANDARDS_WORKSPACE_NAME = "HOUSE_STANDARDS.md"
 
-# Parity subset (--split parity): 30 tasks stratified by upstream difficulty in
-# proportion to the full set (Easy 3, Medium 12, Medium-Hard 9, Hard 6), drawn
-# with random.Random(2026).sample over each stratum's sorted task ids.
-# fmt: off
-PARITY_TASK_IDS: tuple[int, ...] = (
-    1, 3, 6, 10, 11, 18, 28, 30, 31, 33, 38, 39, 41, 46, 50,
-    52, 58, 59, 62, 69, 72, 73, 75, 79, 82, 84, 87, 88, 94, 98,
-)
-# fmt: on
+# Parity subset (--split parity): 10 of the 101 tasks, stratified by upstream
+# difficulty in proportion to the full set (Easy 1, Medium 4, Medium-Hard 3,
+# Hard 2). One random.Random(2026) draws rng.sample(sorted ids, quota) for each
+# stratum in that order. Tasks 83, 85, 89, 99 and 101 are left out of the draw:
+# their multi-million-cell workbooks take hours to grade.
+PARITY_TASK_IDS: tuple[int, ...] = (18, 31, 38, 47, 48, 63, 67, 75, 78, 98)
 SPLITS = ("full", "parity")
 
 # Harbor's metadata.difficulty vocabulary; the upstream rating is kept verbatim
@@ -110,7 +107,7 @@ class MBABenchTask:
         return f"{ADAPTER_NAME}-task-{self.task_id}"
 
     @classmethod
-    def from_task_dir(cls, dataset_dir: Path, task_dir: Path) -> "MBABenchTask":
+    def from_task_dir(cls, dataset_dir: Path, task_dir: Path) -> MBABenchTask:
         row = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
         starting, solution = row["starting_files"], row["solution_files"]
         if len(starting) != 1 or len(solution) != 1:
@@ -135,7 +132,7 @@ class PromptMaterial:
     house_standards: Path
 
     @classmethod
-    def load(cls) -> "PromptMaterial":
+    def load(cls) -> PromptMaterial:
         for name, expected in PROMPT_MD5.items():
             actual = hashlib.md5((PROMPTS_DIR / name).read_bytes()).hexdigest()
             if actual != expected:

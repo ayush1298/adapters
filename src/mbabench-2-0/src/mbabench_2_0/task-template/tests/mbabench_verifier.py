@@ -14,11 +14,19 @@ upstream coding-agent pipeline's, end to end:
    recalculation retry for workbooks saved without cached values.
 4. Reward = the grading's recorded total (0-100) / 100.
 
+MBABENCH_GRADING=accuracy swaps steps 3-4 for the paper's Accuracy metric (the
+parity setting): grade.py runs with --nocall --det-checks off, so only the
+harness answer check runs, with no model call, and reward = its fraction_correct,
+the share of Questions-sheet answers that match the golden workbook. An answer
+check that cannot read the delivery's answers scores 0.
+
 A grading that cannot be completed (judge/API/LibreOffice failure, or a grading
 row marked failed) exits non-zero without writing a reward: upstream re-runs
 such gradings instead of scoring them.
 
 Environment:
+    MBABENCH_GRADING               "judge" (default): the LLM-judged MBABench Score;
+                                   "accuracy": the answer check alone, no API key
     MBABENCH_JUDGE_MODEL           grader label (judge/judge_identities.yaml);
                                    default openai/gpt-5.6-sol, upstream's default
     MBABENCH_ORACLE_SHORTCIRCUIT   "1" (default): a delivery byte-identical to the
@@ -49,6 +57,11 @@ OUTPUT_ROOT = Path("/tmp/mbabench-outputs")
 
 DEFAULT_GRADER = "openai/gpt-5.6-sol"
 DEFAULT_AGENT_LABEL = "harbor/coding-agent"
+GRADING_MODES = ("judge", "accuracy")
+# grade.py stages each attempt in judge/scratch/grade_runs/<run>/<attempt>/
+# (judge/project_configs.yaml paths.scratch_path); the answer check writes its
+# verdicts there as answer_check.json.
+GRADE_RUNS = JUDGE_REPO / "judge" / "scratch" / "grade_runs"
 
 # coding-agents/coding_agent/local_sink.ATTEMPT_COLUMNS (identical across the
 # four upstream pipelines).
@@ -151,7 +164,7 @@ def record_attempt(config: dict, label: str) -> int:
     return row["id"]
 
 
-def run_grade_py(grader: str) -> None:
+def run_grade_py(grader: str, accuracy_only: bool = False) -> None:
     env = {
         **os.environ,
         "MBABENCH_DATA_ROOT": str(DATA_ROOT),
@@ -164,6 +177,11 @@ def run_grade_py(grader: str) -> None:
         "--model",
         grader,
     ]
+    if accuracy_only:
+        command += ["--nocall", "--det-checks", "off"]
+        # grade.py builds the grader's client before grading even under
+        # --nocall; the key is never sent anywhere.
+        env["OPENAI_API_KEY"] = env.get("OPENAI_API_KEY") or "unused-nocall"
     print(f"[mbabench] running: {' '.join(command)}", flush=True)
     completed = subprocess.run(command, cwd=JUDGE_REPO, env=env, check=False)
     if completed.returncode != 0:
@@ -188,6 +206,23 @@ def load_grading(attempt_id: int) -> dict:
     if grading.get("failed"):
         raise GradingError(f"grading marked failed: {grading.get('failed_reason')}")
     return grading
+
+
+def load_answer_check() -> tuple[dict, Path]:
+    found = sorted(GRADE_RUNS.glob("*/*/answer_check.json"))
+    if len(found) != 1:
+        raise GradingError(
+            f"expected one answer_check.json under {GRADE_RUNS}, found {len(found)}"
+        )
+    return json.loads(found[0].read_text(encoding="utf-8")), found[0]
+
+
+def accuracy_of(answer_check: dict) -> float:
+    """fraction_correct of an answer check; 0 when it could not read answers."""
+    fraction = answer_check.get("fraction_correct")
+    if answer_check.get("status") != "ok" or fraction is None:
+        return 0.0
+    return float(fraction)
 
 
 def keep_grading_evidence(grading: dict) -> None:
@@ -224,6 +259,13 @@ def main() -> int:
     config = json.loads((TESTS_DIR / "task_config.json").read_text(encoding="utf-8"))
     grader = os.environ.get("MBABENCH_JUDGE_MODEL") or DEFAULT_GRADER
     label = os.environ.get("MBABENCH_AGENT_LABEL") or DEFAULT_AGENT_LABEL
+    mode = os.environ.get("MBABENCH_GRADING") or "judge"
+    if mode not in GRADING_MODES:
+        print(
+            f"[mbabench] MBABENCH_GRADING must be one of {GRADING_MODES}",
+            file=sys.stderr,
+        )
+        return 1
 
     rejection = reject_delivery(SOLUTION, config["seeded_sha256"])
     if rejection:
@@ -236,6 +278,8 @@ def main() -> int:
         )
 
     attempt_id = record_attempt(config, label)
+    if mode == "accuracy":
+        return grade_accuracy(grader)
     try:
         run_grade_py(grader)
         grading = load_grading(attempt_id)
@@ -261,6 +305,39 @@ def main() -> int:
             "prompt_version": grading.get("prompt_version"),
             "cost_usd": grading.get("cost"),
             "time_elapsed_min": grading.get("time_elapsed_min"),
+        },
+    )
+
+
+def grade_accuracy(grader: str) -> int:
+    try:
+        run_grade_py(grader, accuracy_only=True)
+        answer_check, path = load_answer_check()
+    except GradingError as exc:
+        print(f"[mbabench] grading failed, no reward written: {exc}", file=sys.stderr)
+        return 1
+    dest = VERIFIER_LOGS / "grading"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, dest / "answer_check.json")
+    summary_keys = (
+        "status",
+        "reason",
+        "n_questions",
+        "n_match",
+        "n_mismatch",
+        "n_missing",
+        "n_unlocated",
+        "n_answered",
+        "fraction_correct",
+        "recalc_used",
+        "rules_version",
+    )
+    return finish(
+        accuracy_of(answer_check),
+        {
+            "status": "graded",
+            "metric": "accuracy",
+            "answer_check": {k: answer_check.get(k) for k in summary_keys},
         },
     )
 
