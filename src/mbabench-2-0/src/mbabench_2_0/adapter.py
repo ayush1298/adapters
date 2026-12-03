@@ -66,6 +66,16 @@ HOUSE_STANDARDS_WORKSPACE_NAME = "HOUSE_STANDARDS.md"
 PARITY_TASK_IDS: tuple[int, ...] = (18, 31, 38, 47, 48, 63, 67, 75, 78, 98)
 SPLITS = ("full", "parity")
 
+# Verifier memory ([verifier.environment] memory_mb). Upstream's grade.py exports
+# every sheet of the delivered and golden workbooks to CSV before the judge
+# call, also under --nocall, and on the largest workbooks that peaks far above
+# the default. Measured on the goldens (whole process tree, 2-s sampling):
+# task 99 (~10M cells) peaked at 36.9 GB in accuracy mode and 33.4 GB on the
+# default path without the model call, ~57 min each. Overrides leave ~30%
+# headroom above the measured peak.
+DEFAULT_VERIFIER_MEMORY_MB = 8192
+VERIFIER_MEMORY_MB: dict[int, int] = {99: 49152}
+
 # Harbor's metadata.difficulty vocabulary; the upstream rating is kept verbatim
 # in metadata.upstream_difficulty.
 DIFFICULTY_MAP = {
@@ -341,6 +351,9 @@ class MBABench20Adapter:
             "{task_name}": _toml_string(row["task_name"]),
             "{estimated_solve_time_hours}": repr(
                 float(row["estimated_solve_time_hours"])
+            ),
+            "{verifier_memory_mb}": str(
+                VERIFIER_MEMORY_MB.get(task.task_id, DEFAULT_VERIFIER_MEMORY_MB)
             ),
         }
         text = (TEMPLATE_DIR / "task.toml").read_text(encoding="utf-8")

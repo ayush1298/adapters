@@ -344,10 +344,22 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
   with the patch above and before any model call (2 CPUs, 8 GB): task 83 (1.7M cells) 9 min, task 85
   (7.8M) 46 min, task 89 (5.2M) 107 min. The verifier timeout is therefore 3 h; it is a cap, so
   typical tasks are unaffected.
-- **Task 99 needs more memory than 8 GB.** Its golden has ~10M cells, and upstream's answer check loads
-  each workbook fully with openpyxl, twice. Grading it was killed for lack of memory at both 8 GB and
-  14 GB (peak 13.3 GB). It needs a larger verifier (not measurable on the 16 GB test machine) or must be
-  excluded; this is still open.
+- **Task 99 gets a 48 GB verifier.** Its golden has ~10M cells. Before the judge call, also under
+  `--nocall`, upstream's `grade.py` exports every sheet of the delivered and golden workbooks to CSV,
+  and that step needs far more than the default 8 GB. Grading the golden on a 1.8 TB Slurm node (the
+  same LibreOffice 25.8.7 and judge environment as the verifier image, installed natively), with
+  memory summed over the whole process tree every 2 s:
+
+  | Mode | Peak memory | Time |
+  |---|---|---|
+  | `MBABENCH_GRADING=accuracy` (answer check, then the CSV export) | 36.9 GB | 57 min |
+  | Default path without the model call (21 deterministic checks, answer check, CSV export) | 33.4 GB | 57 min |
+
+  The answer check alone peaks at 26.5 GB, and the deterministic checks take 75 s. `adapter.py`
+  (`VERIFIER_MEMORY_MB`) therefore gives task 99 `memory_mb = 49152` (~30% headroom); every other
+  task keeps 8 GB. Task 101, the next-largest golden (26 MB), peaks at about 3 GB the same way (8 and
+  14 min), so it needs no override. Task 99 can only be graded where a 48 GB container is allowed
+  (not a 16 GB Docker Desktop). The oracle still passes there through the hash short-circuit.
 - **Size.** Each task carries its starting workbook twice (`environment/`, `tests/`) and its golden
   twice (`solution/`, `tests/`); the generated 101-task dataset is about 740 MB.
 
