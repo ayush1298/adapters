@@ -12,10 +12,14 @@ v1.1) into 101 Harbor tasks, one per upstream `task_id`; no task is excluded.
   NAV, comps, forecasting, ...), English. Difficulty: 11 Easy, 40 Medium, 30 Medium-Hard, 20 Hard.
 - **Deliverable:** `/workspace/solution.xlsx`, built from `starting_files/<case>.xlsx`, with every
   answer on the workbook's `Questions` sheet as a live formula.
-- **Grading:** the official MBABench judge, unmodified: 22 deterministic checks plus a Questions-sheet
-  answer check, then a single-pass LLM judge (`openai/gpt-5.6-sol`) over the rest of the 129-criterion
-  rubric. Reward = the judge's total score / 100. `MBABENCH_GRADING=accuracy` grades with the answer
-  check alone (the paper's Accuracy, no model call), which is the parity metric.
+- **Grading:** the official MBABench judge at a pinned commit. Its only change is a performance-only
+  patch to one deterministic check, which the default mode never runs (see Notes & Caveats). By
+  default the reward is **Accuracy**: the
+  share of Questions-sheet answers that match the golden workbook, from the judge's harness answer
+  check, with no model call and no API key. This is the paper's Accuracy metric and the metric the
+  parity experiment validates. `MBABENCH_GRADING=judge` instead runs the full grading: 22 deterministic
+  checks, the answer check and a single-pass LLM judge (`openai/gpt-5.6-sol`) over the 129-criterion
+  rubric, with reward = the paper's Score / 100. That mode is optional and not covered by parity.
 - **What maps from upstream:** upstream runs agents through four surfaces (vendor chat products in a
   browser, Excel add-ins, raw model APIs with an Excel tool server, coding agents in Docker). This
   adapter reproduces the **coding-agent surface** (`coding-agents/`, prompt template v13), the one
@@ -56,33 +60,37 @@ importance tier (paper, Table 1). The top agent in the paper passes 16% of tasks
   container (`artifacts`) and graded in a dedicated verifier container built from `tests/Dockerfile`.
   The agent never sees the golden workbook or the judge, and the judge's API key never enters the
   agent container.
-- **Official judge, unmodified.** The verifier image downloads upstream at commit
-  `d3fc95f7964260759632d2a1a9d729092f26c9bb` and installs the exact locked dependency set of
+- **Official judge, pinned.** The verifier image downloads upstream at commit
+  `d3fc95f7964260759632d2a1a9d729092f26c9bb`, applies the one performance-only patch to the
+  deterministic check c65 (see Notes & Caveats), and installs the exact locked dependency set of
   upstream's `uv.lock` (the root workspace environment `setup.sh` creates). It also installs
   **LibreOffice 25.8.7**, the build the judge's LibreOffice gap list was verified against (Debian's 7.4
   cannot evaluate XLOOKUP, LET or FILTER). `tests/mbabench_verifier.py`:
   1. validates the delivery like upstream's `coding_agent/validate.py`: the file exists, opens with
      openpyxl, has at least one sheet and differs from every seeded input. Otherwise the reward is 0;
   2. records it as an upstream attempt row (`task_attempts.jsonl`) and runs upstream's
-     `judge/main_scripts/grade.py --all --model openai/gpt-5.6-sol` against a data root holding only
-     this task. That covers the deterministic checks, the harness answer check
-     (`--accuracy-check harness`), judge v15 with prompt template 8, rubric_9 + weights, and the
-     automatic LibreOffice recalculation for workbooks saved without cached values (anything written
-     by openpyxl);
-  3. writes `total_score / 100` to `/logs/verifier/reward.txt`, plus `mbabench_result.json` (category
-     scores, judge version, cost) and the grading's evidence (`grading/`: scores, verdicts,
-     deterministic checks, judge conversation).
-- **Failures are not scores.** If the judge cannot finish (API error, LibreOffice unavailable, a
+     `judge/main_scripts/grade.py --all` against a data root holding only this task;
+  3. writes the reward to `/logs/verifier/reward.txt`, plus `mbabench_result.json` and the grading's
+     evidence (`grading/`).
+- **Grading modes** (`MBABENCH_GRADING`):
+  - `accuracy` (**default**, parity-validated): `grade.py --all --nocall --det-checks off`, i.e. the
+    harness answer check alone, with no model call and no API key. Reward = its `fraction_correct`, the
+    share of Questions-sheet answers that match the golden workbook (the paper's Accuracy); 0 when the
+    answer check cannot read the delivery's answers. `grading/answer_check.json` keeps the
+    per-question verdicts.
+  - `judge` (optional, not covered by parity): `grade.py --all --model openai/gpt-5.6-sol`, i.e. the
+    deterministic checks, the harness answer check (`--accuracy-check harness`), judge v15 with prompt
+    template 8, rubric_9 + weights, and the automatic LibreOffice recalculation for workbooks saved
+    without cached values. Reward = `total_score / 100` (the paper's Score); `mbabench_result.json`
+    carries category scores, judge version and cost. Needs `OPENAI_API_KEY`, and costs about $3.6 per
+    grading upstream.
+- **Failures are not scores.** If the grading cannot finish (API error, LibreOffice unavailable, a
   grading marked failed), the verifier exits non-zero without a reward, so Harbor reports a verifier
   error. Upstream re-runs such gradings instead of scoring them.
 - **Oracle.** `solve.sh` copies the golden workbook. A delivery byte-identical to the golden scores
-  1.0 without a judge call (`MBABENCH_ORACLE_SHORTCIRCUIT=1`, the default). Set it to `0` to grade the
-  golden with the real judge.
-- **Accuracy mode.** With `MBABENCH_GRADING=accuracy` the verifier runs
-  `grade.py --all --nocall --det-checks off`: upstream's harness answer check alone, with no model call
-  and no API key. Reward = its `fraction_correct`, the share of Questions-sheet answers that match the
-  golden workbook (the paper's Accuracy); 0 when the answer check cannot read the delivery's answers.
-  `grading/answer_check.json` keeps the per-question verdicts.
+  1.0 without grading (`MBABENCH_ORACLE_SHORTCIRCUIT=1`, the default), which only saves time.
+  `MBABENCH_ORACLE_SHORTCIRCUIT=0` sends the golden through the grader like any attempt (see Notes &
+  Caveats for both results).
 - **Parity subset.** `--split parity` generates 10 tasks (18, 31, 38, 47, 48, 63, 67, 75, 78, 98),
   stratified by difficulty in proportion to the full set (Easy 1, Medium 4, Medium-Hard 3, Hard 2;
   one `random.Random(2026)` sampling each stratum in turn). Tasks 83, 85, 89, 99 and 101, whose
@@ -142,8 +150,11 @@ After the dataset is published ([harbor-datasets#338](https://github.com/harbor-
 # Oracle
 harbor run -d namkoong-lab/mbabench-2-0
 
-# An agent (needs the agent's key and OPENAI_API_KEY for the judge)
-export OPENAI_API_KEY=...            # judge; OPENAI_BASE_URL for a compatible proxy
+# An agent; the default Accuracy reward needs only the agent's key
+harbor run -d namkoong-lab/mbabench-2-0 -a claude-code -m anthropic/claude-haiku-4-5-20251001
+
+# Optional: the LLM-judged Score instead (not covered by parity)
+export MBABENCH_GRADING=judge OPENAI_API_KEY=...   # OPENAI_BASE_URL for a compatible proxy
 harbor run -d namkoong-lab/mbabench-2-0 -a claude-code -m anthropic/claude-haiku-4-5-20251001
 
 # Parity subset
@@ -173,15 +184,15 @@ harbor trial start -p datasets/mbabench-2-0/mbabench-2-0-task-1 -a claude-code \
     -m anthropic/claude-haiku-4-5-20251001
 ```
 
-Judge settings are read from the host when the verifier starts (`[verifier.env]`):
+Grading settings are read from the host when the verifier starts (`[verifier.env]`):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPENAI_API_KEY` | (empty) | Judge key; not needed for oracle runs |
+| `MBABENCH_GRADING` | `accuracy` | `accuracy`: the answer check alone (parity-validated, no key); `judge`: the LLM-judged Score |
+| `MBABENCH_ORACLE_SHORTCIRCUIT` | `1` | `0` grades a golden delivery like any attempt |
+| `OPENAI_API_KEY` | (empty) | Judge key; only for `MBABENCH_GRADING=judge` |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible endpoint for the judge |
 | `MBABENCH_JUDGE_MODEL` | `openai/gpt-5.6-sol` | Grader label from upstream `judge/judge_identities.yaml` |
-| `MBABENCH_ORACLE_SHORTCIRCUIT` | `1` | `0` grades a golden delivery with the judge |
-| `MBABENCH_GRADING` | `judge` | `accuracy` grades with the answer check alone (no model call, no key) |
 
 ## Usage: Create Task Directories
 
@@ -237,11 +248,14 @@ The per-task differences run both ways. The largest is task 67, where one Harbor
 - Metric: **Accuracy**, the paper's numerical-accuracy metric. It is the share of Questions-sheet
   answers that match the golden workbook (`fraction_correct` of upstream's harness answer check), with
   0 for an attempt without a gradable workbook, averaged over the 10 tasks. Both sides are graded by
-  the unmodified judge at `d3fc95f` with `grade.py --all --nocall --det-checks off` in the same
-  container (LibreOffice 25.8.7). The Harbor verifier does this with `MBABENCH_GRADING=accuracy`.
-  The LLM-judged Score (the default reward) was not used for parity: the cheaper graders available
-  (`gemini-2.5-flash-lite`, `gpt-4.1-mini`) do not finish the 129-criterion rubric, and the pinned
-  `openai/gpt-5.6-sol` costs about $3.6 per grading.
+  the judge at `d3fc95f` with `grade.py --all --nocall --det-checks off` in the same container
+  (LibreOffice 25.8.7). The deterministic checks, the only code the adapter patches, do not run in
+  this mode, so both sides run identical grading code. This is the Harbor verifier's default mode
+  (`MBABENCH_GRADING=accuracy`).
+  The LLM-judged Score (`MBABENCH_GRADING=judge`) was not used for parity, so that mode is optional and
+  unvalidated: the cheaper graders available (`gemini-2.5-flash-lite`, `gpt-4.1-mini`) do not finish the
+  129-criterion rubric, and the pinned `openai/gpt-5.6-sol` costs about $3.6 per grading (about $216 to
+  grade the 60 parity attempts).
 
 **Infrastructure failures** were re-run on both sides, never scored:
 
@@ -255,10 +269,11 @@ The per-task differences run both ways. The largest is task 67, where one Harbor
 The deprecated original-side rows keep their reasons in `task_attempts.jsonl`. The total parity cost
 was about $7.50 of gateway spend; grading is free.
 
-**Reproduce the original side** with the fork's `harbor-parity` branch (`parity/README.md` there):
+**Reproduce the original side** with the fork at commit `f408eee` (`parity/README.md` there):
 
 ```bash
-git clone -b harbor-parity https://github.com/ayush1298/MBABench-2.0 && cd MBABench-2.0
+git clone https://github.com/ayush1298/MBABench-2.0 && cd MBABench-2.0
+git checkout f408eeea021d0d533c353200eb90aed3eb36e104
 ./setup.sh   # then download the dataset at the adapter's pinned revision into data/
 docker build --build-arg CLAUDE_CODE_VERSION=2.1.251 --build-arg CODEX_VERSION=0.155.1 \
     -t mbabench-coding-agent:parity coding-agents/docker/
@@ -274,13 +289,13 @@ JUDGE_IMAGE=<judge image> parity/grade_original.sh 1            # writes outputs
 ```bash
 cd src/mbabench-2-0 && uv run mbabench-2-0 --split parity --output-dir ../../datasets/mbabench-2-0-parity
 cd ../.. && export ANTHROPIC_BASE_URL=https://app.ppapi.ai ANTHROPIC_API_KEY=... \
-    MBABENCH_GRADING=accuracy CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000
 harbor run -p datasets/mbabench-2-0-parity -a claude-code -m deepseek-v4.1-flash \
     --ak version=2.1.251 -n 3   # plus the env and extra_allowed_hosts of the yaml block
 ```
 
 Links: original benchmark <https://github.com/namkoong-lab/MBABench-2.0> · original-side fork
-<https://github.com/ayush1298/MBABench-2.0/tree/harbor-parity> · adapter PR
+<https://github.com/ayush1298/MBABench-2.0/tree/f408eeea021d0d533c353200eb90aed3eb36e104> · adapter PR
 <https://github.com/harbor-index/adapters/pull/8> · dataset PR
 <https://github.com/harbor-framework/harbor-datasets/pull/338> · parity upload
 <https://huggingface.co/datasets/harborframework/parity-experiments/discussions/342> (the shared repository is
@@ -289,17 +304,23 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
 
 ## Notes & Caveats
 
-- **Redistribution terms are unconfirmed.** The code is Apache-2.0, but the Hugging Face dataset card
-  says `license: other` and names no terms. Each generated task embeds the starting and golden
-  workbooks, so confirm with the authors that they may be republished before registering the dataset.
-- **Metric.** The reward is the official harness's Score (`total_score / 100`); parity uses Accuracy
-  (`MBABENCH_GRADING=accuracy`, see Parity), which needs no LLM judge. The paper's headline Pass Rate
-  needs each criterion's importance tier, which the released judge does not ship (`rubric_9.json` has
-  none), so it is not computed here. Confirm with the authors whether Pass Rate must be reported.
-- **Oracle short-circuit.** Goldens predate some house-standard checks (the deterministic checks fail
-  several on task 1's golden, e.g. fonts, zoom, A1 cursor), so the real judge does not give a golden
-  100. The 100% oracle therefore relies on the hash short-circuit, as FinanceAgent's oracle does.
-  `MBABENCH_ORACLE_SHORTCIRCUIT=0` exercises the real judge on goldens.
+- **License and redistribution.** The upstream code (agent pipelines and judge) is Apache-2.0
+  (`LICENSE` in the repository). The Hugging Face dataset card declares `license: other` and states no
+  terms, and neither the card nor the repository grants or restricts redistribution of the task
+  workbooks. Each generated task embeds the starting and golden workbooks. The authors have not
+  confirmed redistribution, so the dataset PR is pending that confirmation or the Harbor team's
+  decision.
+- **Metric.** The default reward is Accuracy (`MBABENCH_GRADING=accuracy`), the metric the parity
+  experiment validates. The paper's Score is available as `MBABENCH_GRADING=judge`, but it has no
+  parity evidence. The paper's headline Pass Rate needs each criterion's importance tier, which the
+  released judge does not ship (`rubric_9.json` has none), so it is not computed here.
+- **Oracle results.** With the hash short-circuit (the default) the oracle scores 1.0 on all 101
+  tasks. With `MBABENCH_ORACLE_SHORTCIRCUIT=0` every golden is graded like an attempt (accuracy, the
+  default mode): 99 of 100 tasks score 1.0, all with status `graded`. Task 99 was left out of that
+  Docker run (it needs a 48 GB verifier, see below), and task 84 cannot be graded (see below). The
+  LLM-judged Score (`MBABENCH_GRADING=judge`) would not give goldens 100: they predate some
+  house-standard checks (the deterministic checks fail several on task 1's golden, e.g. fonts, zoom,
+  A1 cursor).
 - **House standards file.** The v13 coding pipeline stages
   `coding-agents/coding_agent/prompts/house_standards_v1.md` (dated September 2026). Its comment says
   it is a byte-identical copy of `house_standards/House_Standards_v1.md`, but at the pinned commit
@@ -353,13 +374,22 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
   | Mode | Peak memory | Time |
   |---|---|---|
   | `MBABENCH_GRADING=accuracy` (answer check, then the CSV export) | 36.9 GB | 57 min |
-  | Default path without the model call (21 deterministic checks, answer check, CSV export) | 33.4 GB | 57 min |
+  | `MBABENCH_GRADING=judge` without the model call (21 deterministic checks, answer check, CSV export) | 33.4 GB | 57 min |
 
   The answer check alone peaks at 26.5 GB, and the deterministic checks take 75 s. `adapter.py`
   (`VERIFIER_MEMORY_MB`) therefore gives task 99 `memory_mb = 49152` (~30% headroom); every other
   task keeps 8 GB. Task 101, the next-largest golden (26 MB), peaks at about 3 GB the same way (8 and
   14 min), so it needs no override. Task 99 can only be graded where a 48 GB container is allowed
-  (not a 16 GB Docker Desktop). The oracle still passes there through the hash short-circuit.
+  (not a 16 GB Docker Desktop). In both runs above the golden matched 200/200 answers.
+- **Task 84's golden cannot be graded.** Its *Solution Model - Cashflows Sum* sheet has cells out to
+  column XFD (16,384) over 53,549 rows. Upstream's answer check (`judge/utils/answer_check.py`,
+  `_index_text_cells`, called from `extract_attempt`) walks every row and column of each delivered
+  sheet with openpyxl, which creates a cell object for each of the ~877M positions. Grading the golden
+  ran out of memory at 8 and 14 GB under Docker and at 128 GB on the Slurm node above (both grading
+  modes, killed after ~20 min, growing ~6.5 GB/min). The answer check is left as upstream ships it,
+  so task 84's oracle passes only through the hash short-circuit. An agent attempt is graded normally
+  unless it also writes cells that far right; then the verifier fails without a reward. This should
+  be reported upstream.
 - **Size.** Each task carries its starting workbook twice (`environment/`, `tests/`) and its golden
   twice (`solution/`, `tests/`); the generated 101-task dataset is about 740 MB.
 
@@ -371,14 +401,14 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
 - Python 3.12+ and `uv` for the adapter: `cd src/mbabench-2-0 && uv sync`.
 - Network access to Hugging Face for task generation, and to GitHub and documentfoundation.org when the
   verifier image builds.
-- API keys: the agent's provider key, and `OPENAI_API_KEY` (optionally `OPENAI_BASE_URL`) for the judge.
-  Oracle runs need neither.
+- API keys: the agent's provider key. `OPENAI_API_KEY` (optionally `OPENAI_BASE_URL`) only for
+  `MBABENCH_GRADING=judge`. Oracle runs need neither.
 
 ## Troubleshooting
 
 - **Verifier error with no reward:** the grading did not complete. `verifier/test-stdout.txt` holds
-  `grade.py`'s log; check the judge key and endpoint (`OPENAI_API_KEY`, `OPENAI_BASE_URL`) and the
-  grader label.
+  `grade.py`'s log. In judge mode, check the judge key and endpoint (`OPENAI_API_KEY`,
+  `OPENAI_BASE_URL`) and the grader label.
 - **Agent cannot reach its API:** the agent phase is allowlisted to `api.anthropic.com` and
   `api.openai.com`. Add a proxy host with the agent's `extra_allowed_hosts` in the job config.
 - **Slow or stalled grading on big workbooks:** the judge runs one LibreOffice at a time and waits

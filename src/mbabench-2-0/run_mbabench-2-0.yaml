@@ -2,10 +2,11 @@
 #
 #   harbor run -c src/mbabench-2-0/run_mbabench-2-0.yaml
 #
-# Oracle (default) needs no API key. Agent runs need the agent's key plus
-# OPENAI_API_KEY for the judge (openai/gpt-5.6-sol, ~$3.5 per graded attempt
-# upstream); set OPENAI_BASE_URL to grade through a compatible proxy.
-# MBABENCH_GRADING=accuracy grades with the answer check alone (no judge key).
+# Oracle (default) needs no API key. Agent runs need only the agent's key: the
+# default reward is Accuracy (upstream's answer check, no model call). Set
+# MBABENCH_GRADING=judge and OPENAI_API_KEY for the LLM-judged Score instead
+# (openai/gpt-5.6-sol, ~$3.5 per graded attempt upstream; not parity-validated);
+# OPENAI_BASE_URL grades through a compatible proxy.
 # `--split parity` generates the 10-task parity subset.
 jobs_dir: jobs
 n_attempts: 1
@@ -26,8 +27,8 @@ agents:
   # of the original side's identity claudecode_ppapi/deepseek-v4.1-flash
   # (upstream agents.agent_env telemetry switches + CLAUDE_HARNESS_ENV + the
   # identity's pins). Export ANTHROPIC_BASE_URL=https://app.ppapi.ai and
-  # ANTHROPIC_API_KEY=<gateway key>, and MBABENCH_GRADING=accuracy for the
-  # parity metric. To mirror an upstream Claude cohort instead, drop
+  # ANTHROPIC_API_KEY=<gateway key>; the default reward is the parity metric
+  # (Accuracy). To mirror an upstream Claude cohort instead, drop
   # extra_allowed_hosts and the base URL and set model_name to the cohort's
   # model (e.g. anthropic/claude-haiku-4-5-20251001).
   # - name: claude-code
