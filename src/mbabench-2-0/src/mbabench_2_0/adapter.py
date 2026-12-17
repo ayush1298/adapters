@@ -13,7 +13,9 @@ pipeline (``coding-agents/``, prompt template v13, prompt_version 113):
 * ``instruction.md`` is byte-identical to upstream's ``PROMPT.md``.
 * The verifier runs in a separate container with the official judge (cloned at
   ``UPSTREAM_COMMIT``) and grades ``/workspace/solution.xlsx`` through upstream's
-  own ``judge/main_scripts/grade.py``; the reward is the judge's total / 100.
+  own ``judge/main_scripts/grade.py``. The reward is Accuracy by default (the
+  answer check's ``fraction_correct``), or the judge's total / 100 with
+  ``MBABENCH_GRADING=judge``.
 """
 
 from __future__ import annotations
@@ -70,9 +72,9 @@ SPLITS = ("full", "parity")
 # every sheet of the delivered and golden workbooks to CSV before the judge
 # call, also under --nocall, and on the largest workbooks that peaks far above
 # the default. Measured on the goldens (whole process tree, 2-s sampling):
-# task 99 (~10M cells) peaked at 36.9 GB in accuracy mode and 33.4 GB on the
-# default path without the model call, ~57 min each. Overrides leave ~30%
-# headroom above the measured peak.
+# task 99 (~10M cells) peaked at 36.9 GB in accuracy mode and 33.4 GB in judge
+# mode without the model call, ~57 min each. Overrides leave ~30% headroom
+# above the measured peak.
 DEFAULT_VERIFIER_MEMORY_MB = 8192
 VERIFIER_MEMORY_MB: dict[int, int] = {99: 49152}
 

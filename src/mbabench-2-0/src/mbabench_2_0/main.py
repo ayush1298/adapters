@@ -11,7 +11,7 @@ import argparse
 import logging
 from pathlib import Path
 
-from .adapter import SPLITS, MBABench20Adapter
+from .adapter import PARITY_TASK_IDS, SPLITS, MBABench20Adapter
 
 # Default output dir: <repo>/datasets/<adapter_id>
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parents[4] / "datasets" / "mbabench-2-0"
@@ -46,7 +46,10 @@ def main() -> None:
         "--split",
         choices=SPLITS,
         default="full",
-        help="'full' = all 101 tasks; 'parity' = the 30-task parity subset",
+        help=(
+            "'full' = all 101 tasks; 'parity' = the "
+            f"{len(PARITY_TASK_IDS)}-task parity subset"
+        ),
     )
     parser.add_argument(
         "--dataset-dir",

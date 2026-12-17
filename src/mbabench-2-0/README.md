@@ -85,8 +85,10 @@ importance tier (paper, Table 1). The top agent in the paper passes 16% of tasks
     carries category scores, judge version and cost. Needs `OPENAI_API_KEY`, and costs about $3.6 per
     grading upstream.
 - **Failures are not scores.** If the grading cannot finish (API error, LibreOffice unavailable, a
-  grading marked failed), the verifier exits non-zero without a reward, so Harbor reports a verifier
-  error. Upstream re-runs such gradings instead of scoring them.
+  grading marked failed, an answer check that crashes or cannot read the golden workbook), the
+  verifier exits non-zero without a reward, so Harbor reports a verifier error. Upstream re-runs such
+  gradings instead of scoring them. A delivery without findable answers is the agent's failure and
+  scores 0.
 - **Oracle.** `solve.sh` copies the golden workbook. A delivery byte-identical to the golden scores
   1.0 without grading (`MBABENCH_ORACLE_SHORTCIRCUIT=1`, the default), which only saves time.
   `MBABENCH_ORACLE_SHORTCIRCUIT=0` sends the golden through the grader like any attempt (see Notes &
@@ -223,7 +225,9 @@ uv run mbabench-2-0 --dataset-dir /path/to/MBABench-2.0/data --output-dir ... # 
 
 Scores are mean ± sample SEM over runs. Per run: original 0.6452, 0.6664, 0.7248; Harbor 0.6752,
 0.7102, 0.7912. The run ranges overlap (0.6452-0.7248 and 0.6752-0.7912). The per-task MSE between
-the two sides' three-run means is 0.0132.
+the two sides' three-run means is 0.0132. Each workbook has one vote in a run's mean, however many
+questions it asks: in run 3 Harbor matched fewer answers than the original side (345 vs 348 of 480)
+but scores higher.
 
 | Task | 18 | 31 | 38 | 47 | 48 | 63 | 67 | 75 | 78 | 98 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -231,19 +235,27 @@ the two sides' three-run means is 0.0132.
 | Harbor (3-run mean) | 1.000 | 0.911 | 0.457 | 0.833 | 0.473 | 1.000 | 0.333 | 1.000 | 0.780 | 0.467 |
 
 The per-task differences run both ways. The largest is task 67, where one Harbor run answered all
-35 questions correctly and the other five attempts across both sides scored 0-0.03.
+35 questions correctly and the other five attempts across both sides scored 0-0.03. That task alone
+accounts for 3.2 of the 4.7 points between the two means.
 
-**Setup (identical on both sides):**
+**Setup (identical on both sides, except the egress hosts noted below):**
 
-- Agent: Claude Code 2.1.251, the Claude Code pin of upstream's sandbox image `v2`.
+- Agent: Claude Code 2.1.251, the Claude Code pin of upstream's sandbox image `v2`, with the same 25
+  tools on both sides. They include WebSearch and WebFetch, which no attempt called.
+- Harbor 0.23.0 ran the Harbor side. Since 0.25.0, Harbor removes WebSearch and WebFetch from Claude
+  Code when the agent phase is not on a public network, as here. On current Harbor, pass
+  `disable_web_search=false` to keep the tool list of the parity runs; 0.23 rejects that option.
 - Model: `deepseek-v4.1-flash` through the `app.ppapi.ai` gateway, which served it as
   `deepseek-v4-1-flash-261017` on both sides. Effort is unset. The env is upstream's
   `CLAUDE_HARNESS_ENV`, its telemetry switches and the long-turn pins
   (`CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000`, `API_TIMEOUT_MS=3600000`). Every Claude Code model alias and
-  the subagent model resolve to the run's model, and background tasks are on (what Harbor's
-  `claude-code` agent sets for a custom base URL).
-- Prompt v13 (`prompt_version` 113), the same workspace, a 4-hour wall clock, 4 CPUs / 8 GB, egress
-  limited to the gateway.
+  the subagent model resolve to the run's model, as Harbor's `claude-code` agent sets them for a custom
+  base URL. Background tasks are on, which is Claude Code's default. (Harbor 0.23.0 and the fork also
+  set `FORCE_AUTO_BACKGROUND_TASKS` and `ENABLE_BACKGROUND_TASKS`; Harbor 0.24.0 dropped both because
+  Claude Code no longer reads them.)
+- Prompt v13 (`prompt_version` 113), the same workspace, a 4-hour wall clock, 4 CPUs / 8 GB.
+- Egress: the original side could reach only the gateway. The Harbor side could reach the gateway plus
+  the template's two vendor hosts (`api.anthropic.com`, `api.openai.com`).
 - Subset: `--split parity`, 10 tasks stratified by difficulty (see Adapter Features).
 - Metric: **Accuracy**, the paper's numerical-accuracy metric. It is the share of Questions-sheet
   answers that match the golden workbook (`fraction_correct` of upstream's harness answer check), with
@@ -257,7 +269,7 @@ The per-task differences run both ways. The largest is task 67, where one Harbor
   129-criterion rubric, and the pinned `openai/gpt-5.6-sol` costs about $3.6 per grading (about $216 to
   grade the 60 parity attempts).
 
-**Infrastructure failures** were re-run on both sides, never scored:
+**Infrastructure failures** were re-run on both sides, with the two exceptions listed after these:
 
 - Harbor run 1, tasks 47, 48 and 78: the Claude Code download failed during agent setup.
 - Original run 1, task 78: the operator killed the container while the agent was working, and two
@@ -266,14 +278,31 @@ The per-task differences run both ways. The largest is task 67, where one Harbor
 - A first run 2 on both sides was aborted when the host slept and lost network. It was discarded and
   re-run in full.
 
-The deprecated original-side rows keep their reasons in `task_attempts.jsonl`. The total parity cost
-was about $7.50 of gateway spend; grading is free.
+Two counted attempts, one per side and both on task 78, also ended on an API error after the host had
+slept during the run. Each had already saved a workbook and was scored as delivered: Harbor run 1
+(0.67, `UnknownApiError`) and original run 2 (0.47, `InvalidHTTPResponse`). Whatever these two attempts
+had scored, the run ranges would still overlap: Harbor run 2 (0.7102) lies between original runs 1 and
+3 (0.6452 and 0.7248). Without task 78 the means are 0.6627 ± 0.0286 (original) and 0.7194 ± 0.0426
+(Harbor), and the ranges overlap too.
 
-**Reproduce the original side** with the fork at commit `f408eee` (`parity/README.md` there):
+Both were re-run on 2026-12-17, but the re-runs are not counted. The gateway had moved
+`deepseek-v4.1-flash` to a newer snapshot, `deepseek-v4-1-flash-261214`, and no longer serves
+`-261017`, the snapshot of every counted attempt. On the new snapshot the Harbor attempt scored 1.0, and
+the original attempt stopped on `InvalidHTTPResponse` before it saved a workbook. Counting that Harbor
+score would move the Harbor mean from 0.7255 to 0.7365.
+
+The deprecated original-side rows keep their reasons in `task_attempts.jsonl`. The total parity cost
+was about $7.50 of gateway spend; grading is free. The per-attempt `cost` fields in the artifacts are
+Claude Code's own estimates at Claude list prices, not gateway spend.
+
+Since the parity runs, the gateway has replaced the model snapshot (see above), so a reproduction through
+it runs on a different model.
+
+**Reproduce the original side** with the fork at commit `c5afec8` (`parity/README.md` there):
 
 ```bash
 git clone https://github.com/ayush1298/MBABench-2.0 && cd MBABench-2.0
-git checkout f408eeea021d0d533c353200eb90aed3eb36e104
+git checkout c5afec89f3f42d6f6403ec4fcc34b4d02a6ad1d7
 ./setup.sh   # then download the dataset at the adapter's pinned revision into data/
 docker build --build-arg CLAUDE_CODE_VERSION=2.1.251 --build-arg CODEX_VERSION=0.155.1 \
     -t mbabench-coding-agent:parity coding-agents/docker/
@@ -290,17 +319,19 @@ JUDGE_IMAGE=<judge image> parity/grade_original.sh 1            # writes outputs
 cd src/mbabench-2-0 && uv run mbabench-2-0 --split parity --output-dir ../../datasets/mbabench-2-0-parity
 cd ../.. && export ANTHROPIC_BASE_URL=https://app.ppapi.ai ANTHROPIC_API_KEY=... \
     CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000
+# Harbor 0.23 (the parity version) rejects disable_web_search: leave that flag out there.
 harbor run -p datasets/mbabench-2-0-parity -a claude-code -m deepseek-v4.1-flash \
-    --ak version=2.1.251 -n 3   # plus the env and extra_allowed_hosts of the yaml block
+    --ak version=2.1.251 --ak disable_web_search=false \
+    -n 3   # plus the env and extra_allowed_hosts of the yaml block
 ```
 
 Links: original benchmark <https://github.com/namkoong-lab/MBABench-2.0> · original-side fork
-<https://github.com/ayush1298/MBABench-2.0/tree/f408eeea021d0d533c353200eb90aed3eb36e104> · adapter PR
+<https://github.com/ayush1298/MBABench-2.0/tree/c5afec89f3f42d6f6403ec4fcc34b4d02a6ad1d7> · adapter PR
 <https://github.com/harbor-index/adapters/pull/8> · dataset PR
 <https://github.com/harbor-framework/harbor-datasets/pull/338> · parity upload
 <https://huggingface.co/datasets/harborframework/parity-experiments/discussions/342> (the shared repository is
 over the Hub's file limit, so the files are mirrored at a pinned commit:
-<https://huggingface.co/datasets/AyushM6/mbabench-2-0-parity-experiments/tree/36b7914d59d2b2556c38dd9a0763723694668a01/adapters/mbabench-2-0>).
+<https://huggingface.co/datasets/AyushM6/mbabench-2-0-parity-experiments/tree/bbfbf41cf3e2019934d129b28073b217af966ee3/adapters/mbabench-2-0>).
 
 ## Notes & Caveats
 
@@ -330,13 +361,16 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
   which does not resolve publicly; the dataset lives at `namkoong-lab/MBABench-2.0` (pass `--repo`).
 - **Deviations from the upstream coding runner:**
   - Egress is enforced by Harbor's allowlist instead of the in-container iptables firewall; the image
-    omits iptables, ipset and dnsutils and adds curl for Harbor's agent installers.
+    omits iptables, ipset and dnsutils and adds curl for Harbor's agent installers. Upstream allows
+    only the running agent's vendor API; the template allows `api.anthropic.com` and `api.openai.com`
+    for every agent.
   - Upstream runs the agent CLI as the unprivileged `agent` user (uid 1001); Harbor runs it as the
     container's default user.
   - Upstream records each API call through a trajectory relay; Harbor records trajectories itself.
     When a provider cuts a reply stream midway, Claude Code behind upstream's relay stops with
-    `InvalidHTTPResponse`, which upstream records as an agent failure. Treat such attempts as
-    infrastructure failures and re-run them, as the parity runs did.
+    `InvalidHTTPResponse`, which upstream records as an agent failure if no workbook was saved, and
+    grades otherwise. Treat such attempts as infrastructure failures and re-run them (the parity runs
+    have one exception per side, see above).
   - Harbor installs Claude Code with its native installer (`bootstrap.sh <version>`); upstream's image
     installs the same version from npm.
   - openpyxl and pandas are unpinned in the agent image, as upstream; build both sides' images at the

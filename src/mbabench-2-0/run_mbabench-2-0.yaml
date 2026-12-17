@@ -35,6 +35,10 @@ agents:
   #   model_name: deepseek-v4.1-flash
   #   kwargs:
   #     version: "2.1.251"            # the Claude Code pin of upstream's image v2
+  #     # Harbor 0.25+ drops WebSearch/WebFetch when the agent phase is
+  #     # allowlisted; the original side has both. Harbor 0.23 (the parity
+  #     # version) keeps them and rejects this option: delete the line there.
+  #     disable_web_search: false
   #   extra_allowed_hosts: ["app.ppapi.ai"]
   #   env:
   #     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
