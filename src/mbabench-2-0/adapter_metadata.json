@@ -34,7 +34,7 @@
           "None"
         ],
         "parity_costs": "$7.50",
-        "notes": "Parity on the 10-task `--split parity` subset with Claude Code 2.1.251 + DeepSeek V4.1 Flash (via the app.ppapi.ai gateway), 3 runs per side, metric Accuracy (answer check, MBABENCH_GRADING=accuracy): original 0.6788 ± 0.0238, Harbor 0.7255 ± 0.0344; run ranges overlap. Accuracy is the default reward. The LLM-judged MBABench Score (MBABENCH_GRADING=judge, openai/gpt-5.6-sol) is optional and has no parity evidence because of its cost (~$3.6 per grading). Task 99 has a 48 GB verifier (measured grading peak 36.9 GB). Task 84's golden cannot be graded by upstream's answer check (it runs out of memory even at 128 GB), so its oracle passes only through the hash short-circuit."
+        "notes": "Parity on the 10-task `--split parity` subset with Claude Code 2.1.251 + DeepSeek V4.1 Flash (via the app.ppapi.ai gateway), 3 runs per side, metric Accuracy (answer check, MBABENCH_GRADING=accuracy): original 0.6861 ± 0.0230, Harbor 0.7257 ± 0.0342; run ranges overlap. Original run 2 and Harbor run 1 average 9 of 10 tasks (one interrupted task 78 attempt left out of each). Accuracy is the default reward. The LLM-judged MBABench Score (MBABENCH_GRADING=judge, openai/gpt-5.6-sol) is optional and has no parity evidence because of its cost (~$3.6 per grading). Task 99 has a 48 GB verifier (measured grading peak 36.9 GB). Task 84's golden cannot be graded by upstream's answer check (it runs out of memory even at 128 GB), so its oracle passes only through the hash short-circuit."
       }
     ]
   }

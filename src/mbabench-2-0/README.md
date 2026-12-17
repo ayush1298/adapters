@@ -221,22 +221,37 @@ uv run mbabench-2-0 --dataset-dir /path/to/MBABench-2.0/data --output-dir ... # 
 
 | Agent | Model | Metric | Number of Runs | Dataset Size | Original Performance | Harbor Performance |
 |-------|-------|--------|----------------|--------------|----------------------|--------------------|
-| claude-code@2.1.251 | deepseek-v4-1-flash-261017 | Accuracy | 3 | 10 of 101 (9.9%) | 0.6788 ± 0.0238 | 0.7255 ± 0.0344 |
+| claude-code@2.1.251 | deepseek-v4-1-flash-261017 | Accuracy | 3 | 10 of 101 (9.9%) | 0.6861 ± 0.0230 | 0.7257 ± 0.0342 |
 
-Scores are mean ± sample SEM over runs. Per run: original 0.6452, 0.6664, 0.7248; Harbor 0.6752,
-0.7102, 0.7912. The run ranges overlap (0.6452-0.7248 and 0.6752-0.7912). The per-task MSE between
-the two sides' three-run means is 0.0132. Each workbook has one vote in a run's mean, however many
-questions it asks: in run 3 Harbor matched fewer answers than the original side (345 vs 348 of 480)
-but scores higher.
+Scores are mean ± sample SEM over runs. The run ranges overlap (0.6452-0.7248 and 0.6757-0.7912), and
+the per-task MSE between the two sides' means is 0.0158.
+
+| Run | Original | Harbor |
+|---|---|---|
+| 1 | 0.6452 | 0.6757 (incomplete, 9 of 10 tasks) |
+| 2 | 0.6882 (incomplete, 9 of 10 tasks) | 0.7102 |
+| 3 | 0.7248 | 0.7912 |
+
+Each incomplete run leaves out one task 78 attempt that an infrastructure failure interrupted (see
+below). The result does not depend on how those two attempts are treated:
+
+| Sensitivity check | Original | Harbor | MSE | Ranges overlap |
+|---|---|---|---|---|
+| All ten tasks, interrupted attempts scored as delivered | 0.6788 ± 0.0238 | 0.7255 ± 0.0344 | 0.0132 | yes |
+| Task 78 left out of every run | 0.6627 ± 0.0286 | 0.7194 ± 0.0426 | 0.0145 | yes |
+
+Each workbook has one vote in a run's mean, however many questions it asks: in run 3 Harbor matched
+fewer answers than the original side (345 vs 348 of 480) but scores higher.
 
 | Task | 18 | 31 | 38 | 47 | 48 | 63 | 67 | 75 | 78 | 98 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Original (3-run mean) | 0.929 | 0.911 | 0.476 | 0.778 | 0.350 | 1.000 | 0.010 | 1.000 | 0.823 | 0.511 |
-| Harbor (3-run mean) | 1.000 | 0.911 | 0.457 | 0.833 | 0.473 | 1.000 | 0.333 | 1.000 | 0.780 | 0.467 |
+| Original (mean) | 0.929 | 0.911 | 0.476 | 0.778 | 0.350 | 1.000 | 0.010 | 1.000 | 1.000 | 0.511 |
+| Harbor (mean) | 1.000 | 0.911 | 0.457 | 0.833 | 0.473 | 1.000 | 0.333 | 1.000 | 0.835 | 0.467 |
 
-The per-task differences run both ways. The largest is task 67, where one Harbor run answered all
-35 questions correctly and the other five attempts across both sides scored 0-0.03. That task alone
-accounts for 3.2 of the 4.7 points between the two means.
+Task 78 averages two attempts per side, every other task three. The per-task differences run both ways.
+The largest is task 67, where one Harbor run answered all 35 questions correctly and the other five
+attempts across both sides scored 0-0.03. That task alone accounts for 3.2 of the 4.0 points between
+the two means.
 
 **Setup (identical on both sides, except the egress hosts noted below):**
 
@@ -259,7 +274,7 @@ accounts for 3.2 of the 4.7 points between the two means.
 - Subset: `--split parity`, 10 tasks stratified by difficulty (see Adapter Features).
 - Metric: **Accuracy**, the paper's numerical-accuracy metric. It is the share of Questions-sheet
   answers that match the golden workbook (`fraction_correct` of upstream's harness answer check), with
-  0 for an attempt without a gradable workbook, averaged over the 10 tasks. Both sides are graded by
+  0 for an attempt without a gradable workbook, averaged over the run's tasks. Both sides are graded by
   the judge at `d3fc95f` with `grade.py --all --nocall --det-checks off` in the same container
   (LibreOffice 25.8.7). The deterministic checks, the only code the adapter patches, do not run in
   this mode, so both sides run identical grading code. This is the Harbor verifier's default mode
@@ -269,7 +284,7 @@ accounts for 3.2 of the 4.7 points between the two means.
   129-criterion rubric, and the pinned `openai/gpt-5.6-sol` costs about $3.6 per grading (about $216 to
   grade the 60 parity attempts).
 
-**Infrastructure failures** were re-run on both sides, with the two exceptions listed after these:
+**Infrastructure failures** were re-run on both sides:
 
 - Harbor run 1, tasks 47, 48 and 78: the Claude Code download failed during agent setup.
 - Original run 1, task 78: the operator killed the container while the agent was working, and two
@@ -278,18 +293,14 @@ accounts for 3.2 of the 4.7 points between the two means.
 - A first run 2 on both sides was aborted when the host slept and lost network. It was discarded and
   re-run in full.
 
-Two counted attempts, one per side and both on task 78, also ended on an API error after the host had
-slept during the run. Each had already saved a workbook and was scored as delivered: Harbor run 1
-(0.67, `UnknownApiError`) and original run 2 (0.47, `InvalidHTTPResponse`). Whatever these two attempts
-had scored, the run ranges would still overlap: Harbor run 2 (0.7102) lies between original runs 1 and
-3 (0.6452 and 0.7248). Without task 78 the means are 0.6627 ± 0.0286 (original) and 0.7194 ± 0.0426
-(Harbor), and the ranges overlap too.
+Two more attempts, one per side and both on task 78, ended on an API error after the host had slept
+during the run, with a workbook already saved: Harbor run 1 (0.67, `UnknownApiError`) and original run 2
+(0.47, `InvalidHTTPResponse`). Their records are kept, but the primary numbers leave both scores out.
 
-Both were re-run on 2026-12-17, but the re-runs are not counted. The gateway had moved
+Both were re-run on 2026-12-17, but the re-runs are not counted either. The gateway had moved
 `deepseek-v4.1-flash` to a newer snapshot, `deepseek-v4-1-flash-261214`, and no longer serves
 `-261017`, the snapshot of every counted attempt. On the new snapshot the Harbor attempt scored 1.0, and
-the original attempt stopped on `InvalidHTTPResponse` before it saved a workbook. Counting that Harbor
-score would move the Harbor mean from 0.7255 to 0.7365.
+the original attempt stopped on `InvalidHTTPResponse` before it saved a workbook.
 
 The deprecated original-side rows keep their reasons in `task_attempts.jsonl`. The total parity cost
 was about $7.50 of gateway spend; grading is free. The per-attempt `cost` fields in the artifacts are
@@ -298,16 +309,17 @@ Claude Code's own estimates at Claude list prices, not gateway spend.
 Since the parity runs, the gateway has replaced the model snapshot (see above), so a reproduction through
 it runs on a different model.
 
-**Reproduce the original side** with the fork at commit `c5afec8` (`parity/README.md` there):
+**Reproduce the original side** with the fork at commit `3f84059` (`parity/README.md` there):
 
 ```bash
 git clone https://github.com/ayush1298/MBABench-2.0 && cd MBABench-2.0
-git checkout c5afec89f3f42d6f6403ec4fcc34b4d02a6ad1d7
+git checkout 3f84059f8c5710e79437bde8dcd75e029516a05b
 ./setup.sh   # then download the dataset at the adapter's pinned revision into data/
 docker build --build-arg CLAUDE_CODE_VERSION=2.1.251 --build-arg CODEX_VERSION=0.155.1 \
     -t mbabench-coding-agent:parity coding-agents/docker/
 GATEWAY_API_KEY=... parity/run_original.sh 1 3                 # run 1, three attempts at a time
 JUDGE_IMAGE=<judge image> parity/grade_original.sh 1            # writes outputs/parity/run1/accuracy.json
+uv run python parity/collect_accuracy.py outputs/parity/run2 --exclude 78   # how run 2's 0.6882 was computed
 ```
 
 `<judge image>` is this adapter's verifier image, built from a generated task's `tests/` directory
@@ -326,12 +338,12 @@ harbor run -p datasets/mbabench-2-0-parity -a claude-code -m deepseek-v4.1-flash
 ```
 
 Links: original benchmark <https://github.com/namkoong-lab/MBABench-2.0> · original-side fork
-<https://github.com/ayush1298/MBABench-2.0/tree/c5afec89f3f42d6f6403ec4fcc34b4d02a6ad1d7> · adapter PR
+<https://github.com/ayush1298/MBABench-2.0/tree/3f84059f8c5710e79437bde8dcd75e029516a05b> · adapter PR
 <https://github.com/harbor-index/adapters/pull/8> · dataset PR
 <https://github.com/harbor-framework/harbor-datasets/pull/338> · parity upload
 <https://huggingface.co/datasets/harborframework/parity-experiments/discussions/342> (the shared repository is
 over the Hub's file limit, so the files are mirrored at a pinned commit:
-<https://huggingface.co/datasets/AyushM6/mbabench-2-0-parity-experiments/tree/bbfbf41cf3e2019934d129b28073b217af966ee3/adapters/mbabench-2-0>).
+<https://huggingface.co/datasets/AyushM6/mbabench-2-0-parity-experiments/tree/786d94e3aad5b5fe965bb5b8e9e5c7d5d2d61176/adapters/mbabench-2-0>).
 
 ## Notes & Caveats
 
@@ -349,8 +361,8 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
   formulas, but an answer typed in as a constant still counts as a match, as in upstream's
   `fraction_correct`. Upstream counts such answers separately (`n_hardcoded`), and they fail its
   *Final calculation accuracy* criterion in judge mode. The verifier reports `n_hardcoded` in
-  `mbabench_result.json` and does not change the reward. None of the answers in the 60 counted parity
-  attempts was hardcoded.
+  `mbabench_result.json` and does not change the reward. None of the answers in the 60 parity attempts was
+  hardcoded.
 - **Oracle results.** With the hash short-circuit (the default) the oracle scores 1.0 on all 101
   tasks. With `MBABENCH_ORACLE_SHORTCIRCUIT=0` every golden is graded like an attempt (accuracy, the
   default mode): 99 of 100 tasks score 1.0, all with status `graded`. Task 99 was left out of that
@@ -375,8 +387,8 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
   - Upstream records each API call through a trajectory relay; Harbor records trajectories itself.
     When a provider cuts a reply stream midway, Claude Code behind upstream's relay stops with
     `InvalidHTTPResponse`, which upstream records as an agent failure if no workbook was saved, and
-    grades otherwise. Treat such attempts as infrastructure failures and re-run them (the parity runs
-    have one exception per side, see above).
+    grades otherwise. Treat such attempts as infrastructure failures and re-run them (one per
+    side could not be re-run and is left out of the parity numbers, see above).
   - Harbor installs Claude Code with its native installer (`bootstrap.sh <version>`); upstream's image
     installs the same version from npm.
   - openpyxl and pandas are unpinned in the agent image, as upstream; build both sides' images at the
