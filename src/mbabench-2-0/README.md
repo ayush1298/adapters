@@ -345,6 +345,12 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
   experiment validates. The paper's Score is available as `MBABENCH_GRADING=judge`, but it has no
   parity evidence. The paper's headline Pass Rate needs each criterion's importance tier, which the
   released judge does not ship (`rubric_9.json` has none), so it is not computed here.
+- **What Accuracy does not check.** Accuracy compares answer values only. The prompt asks for live
+  formulas, but an answer typed in as a constant still counts as a match, as in upstream's
+  `fraction_correct`. Upstream counts such answers separately (`n_hardcoded`), and they fail its
+  *Final calculation accuracy* criterion in judge mode. The verifier reports `n_hardcoded` in
+  `mbabench_result.json` and does not change the reward. None of the answers in the 60 counted parity
+  attempts was hardcoded.
 - **Oracle results.** With the hash short-circuit (the default) the oracle scores 1.0 on all 101
   tasks. With `MBABENCH_ORACLE_SHORTCIRCUIT=0` every golden is graded like an attempt (accuracy, the
   default mode): 99 of 100 tasks score 1.0, all with status `graded`. Task 99 was left out of that
