@@ -38,6 +38,7 @@ agents:
   #     # Harbor 0.25+ drops WebSearch/WebFetch when the agent phase is
   #     # allowlisted; the original side has both. Harbor 0.23 (the parity
   #     # version) keeps them and rejects this option: delete the line there.
+  #     # Use it only to reproduce parity: the goldens are public on Hugging Face.
   #     disable_web_search: false
   #   extra_allowed_hosts: ["app.ppapi.ai"]
   #   env:

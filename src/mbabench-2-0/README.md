@@ -1,4 +1,4 @@
-## MBABench 2.0 → Harbor Adapter
+# MBABench 2.0 → Harbor Adapter
 
 ## Overview
 
@@ -95,8 +95,9 @@ importance tier (paper, Table 1). The top agent in the paper passes 16% of tasks
   Caveats for both results).
 - **Parity subset.** `--split parity` generates 10 tasks (18, 31, 38, 47, 48, 63, 67, 75, 78, 98),
   stratified by difficulty in proportion to the full set (Easy 1, Medium 4, Medium-Hard 3, Hard 2;
-  one `random.Random(2026)` sampling each stratum in turn). Tasks 83, 85, 89, 99 and 101, whose
-  multi-million-cell workbooks take hours to grade, are left out of the draw.
+  one `random.Random(2026)` sampling each stratum in turn). Tasks 83, 85, 89, 99 and 101, the five
+  largest workbooks, are left out of the draw because they are the slowest to grade (up to 107 minutes
+  each before the judge's model call, see Notes & Caveats).
 
 ## Generated Task Structure
 
@@ -260,6 +261,8 @@ the two means.
 - Harbor 0.23.0 ran the Harbor side. Since 0.25.0, Harbor removes WebSearch and WebFetch from Claude
   Code when the agent phase is not on a public network, as here. On current Harbor, pass
   `disable_web_search=false` to keep the tool list of the parity runs; 0.23 rejects that option.
+  Use it only to reproduce parity: the golden workbooks are public on Hugging Face, so an agent with
+  web tools could look them up. (No parity attempt on either side called WebSearch or WebFetch.)
 - Model: `deepseek-v4.1-flash` through the `app.ppapi.ai` gateway, which served it as
   `deepseek-v4-1-flash-261017` on both sides. Effort is unset. The env is upstream's
   `CLAUDE_HARNESS_ENV`, its telemetry switches and the long-turn pins
@@ -370,10 +373,16 @@ over the Hub's file limit, so the files are mirrored at a pinned commit:
   LLM-judged Score (`MBABENCH_GRADING=judge`) would not give goldens 100: they predate some
   house-standard checks (the deterministic checks fail several on task 1's golden, e.g. fonts, zoom,
   A1 cursor).
+- **Infrastructure failures score 0.** The verifier sees only the delivered workbook, not the agent's
+  transcript. A trial cut off by a provider outage, rate limit or sandbox error before it saved a
+  workbook therefore scores 0, where upstream's `validate.py` would record it as `infra_failure` and
+  not score it. Re-run such trials (Harbor's retry options, or by hand) before comparing a Harbor
+  score with upstream's. The parity runs re-ran such attempts, or left them out where that was not
+  possible (see Parity).
 - **House standards file.** The v13 coding pipeline stages
-  `coding-agents/coding_agent/prompts/house_standards_v1.md` (dated September 2026). Its comment says
-  it is a byte-identical copy of `house_standards/House_Standards_v1.md`, but at the pinned commit
-  the latter is a different, October 2026 revision. The adapter ships what the coding pipeline
+  `coding-agents/coding_agent/prompts/house_standards_v1.md` (dated September 2026). A comment in
+  `coding_agent/config.py` calls it a byte-identical copy of `house_standards/House_Standards_v1.md`, but
+  at the pinned commit the latter is a different, October 2026 revision. The adapter ships what the coding pipeline
   actually stages; worth raising upstream.
 - **Dataset repo id.** Upstream's `scripts/download_dataset.py` defaults to `namkoong-lab/MBABench`,
   which does not resolve publicly; the dataset lives at `namkoong-lab/MBABench-2.0` (pass `--repo`).
